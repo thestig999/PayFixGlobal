@@ -1,0 +1,387 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["ops", "ledger"]
+}
+
+model Business {
+  id             String         @id @default(cuid())
+  name           String
+  fundingBalance Int
+  riskTier       String         @default("standard")
+  createdAt      DateTime       @default(now())
+  users          User[]
+  payees         Payee[]
+  batches        PaymentBatch[]
+  auditEvents    AuditEvent[]
+  apiClients     ApiClient[]
+  stepUpChallenges StepUpChallenge[]
+  webhookEndpoints WebhookEndpoint[]
+  securityEvents SecurityEvent[]
+
+  @@schema("ops")
+}
+
+model User {
+  id         String   @id @default(cuid())
+  businessId String?
+  payeeId    String?
+  name       String
+  email      String   @unique
+  role       String
+  business   Business? @relation(fields: [businessId], references: [id])
+  payee      Payee?    @relation(fields: [payeeId], references: [id])
+
+  @@schema("ops")
+}
+
+model Payee {
+  id             String           @id @default(cuid())
+  businessId     String
+  displayName    String
+  email          String
+  type           String
+  country        String
+  currency       String
+  verification   String
+  riskScore      Int
+  sanctionsClear Boolean          @default(true)
+  amlPotentialMatch Boolean       @default(false)
+  preferredRail  String
+  business       Business         @relation(fields: [businessId], references: [id])
+  users          User[]
+  methods        PaymentMethod[]
+  requests       PaymentRequest[]
+
+  @@schema("ops")
+}
+
+model PaymentMethod {
+  id           String   @id @default(cuid())
+  payeeId      String
+  rail         String
+  label        String
+  token        String
+  country      String
+  currency     String
+  isDefault    Boolean  @default(false)
+  metadata     String
+  createdAt    DateTime @default(now())
+  payee        Payee    @relation(fields: [payeeId], references: [id])
+
+  @@schema("ops")
+}
+
+model PaymentBatch {
+  id             String                @id @default(cuid())
+  businessId     String
+  name           String
+  status         String                @default("DRAFT")
+  totalAmount    Int
+  currency       String                @default("USD")
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  business       Business              @relation(fields: [businessId], references: [id])
+  requests       PaymentRequest[]
+  recommendations AgentRecommendation[]
+  policyDecisions PolicyDecision[]
+  ledgerTransactions LedgerTransaction[]
+  ledgerEntries  LedgerEntry[]
+  auditEvents    AuditEvent[]
+  reconciliationRuns ReconciliationRun[]
+  outboxEvents   OutboxEvent[]
+  aiInteractionLogs AiInteractionLog[]
+
+  @@schema("ops")
+}
+
+model PaymentRequest {
+  id             String             @id @default(cuid())
+  batchId        String
+  payeeId        String
+  amount         Int
+  currency       String             @default("USD")
+  purpose        String
+  requestedRail  String?
+  selectedRail   String?
+  status         String             @default("DRAFT")
+  reconciliationStatus String       @default("UNRECONCILED")
+  idempotencyKey String             @unique
+  createdAt      DateTime           @default(now())
+  batch          PaymentBatch       @relation(fields: [batchId], references: [id])
+  payee          Payee              @relation(fields: [payeeId], references: [id])
+  transfers      RailTransfer[]
+  ledgerTransactions LedgerTransaction[]
+  ledgerEntries  LedgerEntry[]
+
+  @@schema("ops")
+}
+
+model AgentRecommendation {
+  id          String       @id @default(cuid())
+  batchId     String
+  requestId   String?
+  agentName   String
+  severity    String
+  summary     String
+  action      String
+  confidence  Float
+  payload     String
+  createdAt   DateTime     @default(now())
+  batch       PaymentBatch @relation(fields: [batchId], references: [id])
+
+  @@schema("ops")
+}
+
+model PolicyDecision {
+  id         String        @id @default(cuid())
+  batchId    String
+  requestId  String?
+  outcome    String
+  reason     String
+  rules      String
+  createdAt  DateTime      @default(now())
+  batch      PaymentBatch  @relation(fields: [batchId], references: [id])
+
+  @@schema("ops")
+}
+
+model RailTransfer {
+  id             String             @id @default(cuid())
+  requestId      String
+  rail           String
+  externalRef    String             @unique
+  status         String             @default("QUEUED")
+  reconciliationStatus String       @default("UNRECONCILED")
+  feeAmount      Int
+  etaMinutes     Int
+  failureReason  String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  request        PaymentRequest     @relation(fields: [requestId], references: [id])
+  ledgerTransactions LedgerTransaction[]
+
+  @@schema("ops")
+}
+
+model AuditEvent {
+  id          String        @id @default(cuid())
+  businessId  String
+  batchId     String?
+  actor       String
+  action      String
+  detail      String
+  actorType   String?
+  actorId     String?
+  ipAddress   String?
+  userAgent   String?
+  requestId   String?
+  outcome     String?
+  reason      String?
+  createdAt   DateTime      @default(now())
+  business    Business      @relation(fields: [businessId], references: [id])
+  batch       PaymentBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([businessId, createdAt])
+  @@index([actorType, actorId])
+  @@schema("ops")
+}
+
+model ApiClient {
+  id                  String    @id @default(cuid())
+  businessId          String
+  name                String
+  keyId               String    @unique
+  apiKeyHash          String    @unique
+  status              String    @default("ACTIVE")
+  scopes              String
+  allowedIpCidrs      String
+  signatureSecretHash String
+  signatureSecretRef  String
+  createdAt           DateTime  @default(now())
+  revokedAt           DateTime?
+  business            Business  @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, status])
+  @@schema("ops")
+}
+
+model StepUpChallenge {
+  id          String    @id @default(cuid())
+  businessId  String
+  userId      String
+  batchId     String?
+  action      String
+  proofHash   String    @unique
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  business    Business  @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, userId, action])
+  @@index([expiresAt])
+  @@schema("ops")
+}
+
+model WebhookEndpoint {
+  id               String    @id @default(cuid())
+  businessId       String
+  url              String
+  signingSecretRef String
+  enabledEvents    String
+  status           String    @default("ACTIVE")
+  createdAt        DateTime  @default(now())
+  disabledAt       DateTime?
+  business         Business  @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, status])
+  @@schema("ops")
+}
+
+model SecurityEvent {
+  id          String   @id @default(cuid())
+  businessId  String?
+  actorType   String
+  actorId     String?
+  action      String
+  outcome     String
+  reason      String?
+  ipAddress   String?
+  userAgent   String?
+  requestId   String?
+  detail      Json
+  createdAt   DateTime @default(now())
+  business    Business? @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, createdAt])
+  @@index([actorType, actorId])
+  @@index([action, outcome])
+  @@schema("ops")
+}
+
+model RequestNonce {
+  id        String   @id @default(cuid())
+  keyId     String
+  nonce     String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@unique([keyId, nonce])
+  @@index([expiresAt])
+  @@schema("ops")
+}
+
+model IdempotencyRecord {
+  id             String    @id @default(cuid())
+  businessId     String?
+  actorType      String
+  actorId        String?
+  idempotencyKey String
+  route          String
+  fingerprint    String
+  statusCode     Int
+  response       Json
+  createdAt      DateTime  @default(now())
+  expiresAt      DateTime?
+
+  @@unique([route, idempotencyKey])
+  @@index([businessId, createdAt])
+  @@schema("ops")
+}
+
+model ReconciliationRun {
+  id              String       @id @default(cuid())
+  batchId          String
+  status          String
+  matchedCount    Int
+  exceptionCount  Int
+  notes           String
+  createdAt       DateTime     @default(now())
+  batch           PaymentBatch @relation(fields: [batchId], references: [id])
+
+  @@schema("ops")
+}
+
+model OutboxEvent {
+  id             String    @id @default(cuid())
+  aggregateType  String
+  aggregateId    String
+  eventType      String
+  payload        Json
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  idempotencyKey String    @unique
+  publishedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  batchId        String?
+  batch          PaymentBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([eventType])
+  @@schema("ops")
+}
+
+model AiInteractionLog {
+  id            String       @id @default(cuid())
+  batchId       String?
+  actor         String
+  purpose       String
+  model         String?
+  provider      String?
+  policyVersion String
+  prompt        Json
+  input         Json
+  output        Json
+  redaction     Json
+  createdAt     DateTime     @default(now())
+  batch         PaymentBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([batchId, createdAt])
+  @@schema("ops")
+}
+
+model LedgerTransaction {
+  id             String          @id @default(cuid())
+  batchId        String
+  requestId      String?
+  railTransferId String?
+  eventType      String
+  externalRef    String?
+  idempotencyKey String          @unique
+  memo           String
+  createdAt      DateTime        @default(now())
+  batch          PaymentBatch    @relation(fields: [batchId], references: [id])
+  request        PaymentRequest? @relation(fields: [requestId], references: [id])
+  railTransfer   RailTransfer?   @relation(fields: [railTransferId], references: [id])
+  entries        LedgerEntry[]
+
+  @@index([batchId, eventType])
+  @@index([requestId])
+  @@index([railTransferId])
+  @@index([externalRef])
+  @@schema("ledger")
+}
+
+model LedgerEntry {
+  id            String             @id @default(cuid())
+  transactionId String?
+  batchId       String
+  requestId     String?
+  account       String
+  direction     String
+  amount        Int
+  currency      String
+  createdAt     DateTime           @default(now())
+  transaction   LedgerTransaction? @relation(fields: [transactionId], references: [id])
+  batch         PaymentBatch       @relation(fields: [batchId], references: [id])
+  request       PaymentRequest?    @relation(fields: [requestId], references: [id])
+
+  @@index([transactionId])
+  @@index([account])
+  @@schema("ledger")
+}
